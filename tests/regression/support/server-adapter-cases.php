@@ -256,6 +256,39 @@ namespace WCPOS\WooCommercePOS\PayArcTerminal\Tests\Regression {
     $c = new QueueClient(); $c->queue = array(new PayArcRequestException('offline', 'TERMINAL_OFFLINE', 409));
     $r = adapter($c)->create_reader_action($row, '1234567890');
     check($r instanceof \WP_Error && empty($r->get_error_data()['indeterminate']) && $c->calls[0][1][0] === $sent && Sale_Guard::held($row['id']) !== null, 'replay_refusal_keeps_marker');
+    // A documented refusal of a first send ends the leg with a 400; anything that may mean a live sale does not.
+    foreach (array(array(409, 'TERMINAL_OFFLINE'), array(409, 'TERMINAL_NOT_ON_V3'), array(400, '')) as list($status, $code)) {
+        reset(); $c = new QueueClient(); $c->queue = array(new PayArcRequestException('PayArc says no.', $code, $status));
+        $r = adapter($c)->create_reader_action($row, '1234567890');
+        $d = $r instanceof \WP_Error ? $r->get_error_data() : array();
+        check($r instanceof \WP_Error && $r->get_error_code() === 'wcpos_provider_error' && $r->get_error_message() === 'PayArc says no.'
+            && ($d['status'] ?? null) === 400 && !array_key_exists('indeterminate', $d)
+            && ($d['detail']['code'] ?? null) === ($code !== '' ? $code : 'payarc_api_error') && ($d['detail']['http_status'] ?? null) === $status
+            && Sale_Guard::held($row['id']) === null && count($c->calls) === 1, 'a documented PayArc refusal of a first send ends the leg with a 400: ' . $status . ' ' . $code);
+    }
+    foreach (array(401, 403, 404, 422, 200) as $status) {
+        reset(); $c = new QueueClient(); $c->queue = array(new PayArcRequestException('PayArc says no.', 'SOME_CODE', $status));
+        $r = adapter($c)->create_reader_action($row, '1234567890');
+        $d = $r instanceof \WP_Error ? $r->get_error_data() : array();
+        check($r instanceof \WP_Error && ($d['status'] ?? null) === 502 && !array_key_exists('indeterminate', $d), 'an undocumented or 2xx PayArc refusal keeps the 502: ' . $status);
+    }
+    foreach (array(array(409, 'TERMINAL_OFFLINE'), array(400, '')) as list($status, $code)) {
+        reset(); Sale_Guard::hold($row['id'], 99, $sent);
+        $c = new QueueClient(); $c->queue = array(new PayArcRequestException('PayArc says no.', $code, $status));
+        $r = adapter($c)->create_reader_action($row, '1234567890');
+        $d = $r instanceof \WP_Error ? $r->get_error_data() : array();
+        check($r instanceof \WP_Error && ($d['status'] ?? null) === 502 && !array_key_exists('indeterminate', $d) && Sale_Guard::held($row['id']) !== null, 'a refused replay keeps the 502 because the first sale may be live: ' . $status);
+    }
+    foreach (array(array(500, ''), array(503, 'TERMINAL_STATUS_UNAVAILABLE'), array(429, ''), array(400, 'IDEMPOTENCY_KEY_CONFLICT'), array(409, 'DUPLICATE_TRANSACTION')) as list($status, $code)) {
+        reset(); $c = new QueueClient(); $c->queue = array(new PayArcRequestException('PayArc says no.', $code, $status));
+        $r = adapter($c)->create_reader_action($row, '1234567890');
+        check($r instanceof \WP_Error && !empty($r->get_error_data()['indeterminate']) && Sale_Guard::held($row['id']) !== null, 'a first-send answer that may mean the sale exists stays indeterminate: ' . $status . ' ' . $code);
+    }
+    reset(); $c = new QueueClient(); $c->queue = array(new PayArcRequestException('PayArc says no.', 'INVALID_REQUEST', 400));
+    $r = adapter($c)->fetch('t1');
+    $d = $r instanceof \WP_Error ? $r->get_error_data() : array();
+    check($r instanceof \WP_Error && ($d['status'] ?? null) === 502 && !array_key_exists('indeterminate', $d), 'a refused fetch keeps the 502 because the leg may be live');
+    reset();
 
     // Fetch: not visible yet is pending; statuses map; the traceId is the transaction reference.
     $c = new QueueClient(); $c->queue = array(new PayArcRequestException('nf', 'TRANSACTION_NOT_FOUND', 400), array('status' => 'processing', 'traceId' => 't1'), approved('t1'), array('status' => 'TIMEOUT', 'traceId' => 't1'), array('status' => 'DECLINE', 'traceId' => 't1', 'processor' => array('responseText' => 'Do not honor')), array('status' => 'aborted', 'traceId' => 't1'));
