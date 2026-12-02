@@ -40,6 +40,17 @@ class PayArc_Server_Provider extends Abstract_Provider_Adapter
 {
     public const PROVIDER = 'payarc';
 
+    /**
+     * PayArc's documented error answers to a sale that refuse it (docs.payarc.net, Create Sale
+     * Transaction, read 2026-12-02): 400 "Invalid Request", and 409 terminal not connected only with
+     * its documented codes ("no command was sent"). 500 and 503 are unanswered; a status or 409 code
+     * PayArc does not document for the sale keeps the 502.
+     */
+    private const REFUSED_STATUSES = array(400, 409);
+
+    /** The 409 codes PayArc documents for a sale: the terminal is not connected, no command was sent. */
+    private const REFUSED_409_CODES = array('TERMINAL_OFFLINE', 'TERMINAL_NOT_ON_V3');
+
     /** @var Settings */
     private $settings;
     /** @var PayArcClient */
@@ -131,9 +142,12 @@ class PayArc_Server_Provider extends Abstract_Provider_Adapter
                 }
                 if ($held === null) {
                     Sale_Guard::release((string) $row['id']); // Refused: this sale never reached the terminal.
+                    // A documented refusal of a first send: no sale exists, so a 4xx ends the leg and the client
+                    // shows PayArc's message. Always 400: a client reads 401/403/409 as session or ledger states.
+                    return self::provider_error($e, 'payarc_api_error', self::documented_refusal($e) ? 400 : 502);
                 }
 
-                return self::provider_error($e);
+                return self::provider_error($e); // A refused replay: the first send may be on the terminal.
             } catch (Throwable $e) {
                 // Transport loss, or an answer that could not be read: the sale may be on the terminal.
                 Sale_Guard::hold((string) $row['id'], (int) $order->get_id(), $payload);
@@ -779,6 +793,17 @@ class PayArc_Server_Provider extends Abstract_Provider_Adapter
         $haystack = strtoupper($e->payarc_code() . ' ' . $e->getMessage());
 
         return strpos($haystack, 'IDEMPOTEN') !== false || strpos($haystack, 'DUPLICATE') !== false;
+    }
+
+    /** A documented refusal of a sale: nothing was taken, so the leg may end at once. */
+    private static function documented_refusal(PayArcRequestException $e): bool
+    {
+        $status = $e->http_status();
+        if (!in_array($status, self::REFUSED_STATUSES, true)) {
+            return false;
+        }
+
+        return $status !== 409 || in_array(strtoupper($e->payarc_code()), self::REFUSED_409_CODES, true);
     }
 
     /**
