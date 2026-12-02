@@ -272,6 +272,12 @@ namespace WCPOS\WooCommercePOS\PayArcTerminal\Tests\Regression {
         $d = $r instanceof \WP_Error ? $r->get_error_data() : array();
         check($r instanceof \WP_Error && ($d['status'] ?? null) === 502 && !array_key_exists('indeterminate', $d), 'an undocumented or 2xx PayArc refusal keeps the 502: ' . $status);
     }
+    foreach (array('SOME_CONFLICT', '') as $code) {
+        reset(); $c = new QueueClient(); $c->queue = array(new PayArcRequestException('PayArc says no.', $code, 409));
+        $r = adapter($c)->create_reader_action($row, '1234567890');
+        $d = $r instanceof \WP_Error ? $r->get_error_data() : array();
+        check($r instanceof \WP_Error && ($d['status'] ?? null) === 502 && !array_key_exists('indeterminate', $d), 'an undocumented 409 code keeps the 502 because the sale may be live: ' . $code);
+    }
     foreach (array(array(409, 'TERMINAL_OFFLINE'), array(400, '')) as list($status, $code)) {
         reset(); Sale_Guard::hold($row['id'], 99, $sent);
         $c = new QueueClient(); $c->queue = array(new PayArcRequestException('PayArc says no.', $code, $status));
