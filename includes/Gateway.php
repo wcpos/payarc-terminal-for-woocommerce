@@ -43,7 +43,7 @@ trait GatewayImplementation
         if ($settings->tenant_id() === '' || $settings->default_terminal_id() === '') {
             return false;
         }
-        if (function_exists('woocommerce_pos_request') && woocommerce_pos_request()) {
+        if (function_exists('wcpos_request') && wcpos_request()) {
             return true;
         }
 

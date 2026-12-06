@@ -17,7 +17,11 @@ class WC_Payment_Gateway
 }
 function get_option($k, $d = false) { return $GLOBALS['options'][$k] ?? $d; }
 function add_action() {}
-function woocommerce_pos_request() { return $GLOBALS['ctx']['pos']; }
+// Free's helper, unless the without-Free variant runs these cases: then nothing marks a POS request.
+$pos = !defined('PATWC_TEST_WITHOUT_FREE');
+if ($pos) {
+    function wcpos_request() { return $GLOBALS['ctx']['pos']; }
+}
 function is_checkout_pay_page() { return $GLOBALS['ctx']['pay_page']; }
 function is_checkout() { return $GLOBALS['ctx']['checkout']; }
 function current_user_can($cap) { return $cap === 'access_woocommerce_pos' && $GLOBALS['ctx']['pos_user']; }
@@ -36,7 +40,7 @@ function available(array $settings, array $ctx): bool
     return (new Gateway())->is_available();
 }
 
-check(available($configured, array('pos' => true)), 'available on a POS request');
+check(available($configured, array('pos' => true)) === $pos, $pos ? 'available on a POS request' : 'without Free, a POS request is not recognised');
 check(!available($configured, array('checkout' => true, 'pos_user' => true, 'switch' => true)), 'never on the shop checkout, whoever is looking and whatever is saved');
 check(available($configured, array('pay_page' => true, 'pos_user' => true, 'switch' => true)), 'available on the order-pay page to a POS user when the POS switch is on');
 check(!available($configured, array('pay_page' => true, 'pos_user' => true, 'switch' => false)), 'the order-pay page honours the POS switch: off means unavailable, whatever the old checkbox saved');
@@ -44,7 +48,7 @@ check(!available($configured, array('pay_page' => true, 'pos_user' => false, 'sw
 check(!available(array('tenant_id' => '', 'default_terminal_id' => '1234567890'), array('pos' => true)), 'unconfigured (no MID) is unavailable even to the POS');
 check(!available(array('tenant_id' => '123456789012', 'default_terminal_id' => ''), array('pos' => true)), 'unconfigured (no terminal) is unavailable even to the POS');
 $old_checkbox_on = array('enabled' => 'yes') + $configured; // array union keeps the left operand's keys
-check($old_checkbox_on['enabled'] === 'yes' && !available($old_checkbox_on, array('checkout' => true, 'pos_user' => true, 'switch' => true)) && available($old_checkbox_on, array('pos' => true)), 'a saved enabled=yes neither brings web checkout back nor is needed by the POS');
+check($old_checkbox_on['enabled'] === 'yes' && !available($old_checkbox_on, array('checkout' => true, 'pos_user' => true, 'switch' => true)) && available($old_checkbox_on, array('pos' => true)) === $pos, 'a saved enabled=yes neither brings web checkout back nor is needed by the POS');
 // The connection checks follow the POS switch, not the old checkbox.
 $GLOBALS['ctx'] = array('switch' => false); Settings::reset_enabled_for_pos_cache();
 check(Gateway::validate_settings(array('tenant_id' => '', 'default_terminal_id' => '', 'tender_type' => 'CREDIT', 'print_receipt' => '0', 'enabled' => 'yes')) === array(), 'with the POS switch off, a saved enabled=yes does not make the connection checks apply');
